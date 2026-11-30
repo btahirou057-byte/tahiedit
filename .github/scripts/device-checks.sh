@@ -31,7 +31,11 @@ for node in re.finditer(r'<node [^>]*>', xml):
     n = node.group(0)
     t = re.search(r' text="([^"]*)"', n)
     d = re.search(r' content-desc="([^"]*)"', n)
-    if (t and t.group(1) == want) or (d and d.group(1) == want):
+    def ok(v):
+        if v is None: return False
+        if want.startswith("re:"): return re.fullmatch(want[3:], v) is not None
+        return v == want
+    if ok(t and t.group(1)) or ok(d and d.group(1)):
         b = re.search(r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', n)
         x1, y1, x2, y2 = map(int, b.groups())
         print((x1 + x2) // 2, (y1 + y2) // 2)
@@ -62,23 +66,31 @@ tap_text "Texte"; shot 09_text_panel 3
 tap_text "Valider"; sleep 1
 tap_text "Fermer"; sleep 1
 tap_text "Autocollants"; shot 10_stickers 3
-tap_text "🎉"; sleep 1
 tap_text "Valider"; sleep 1
-tap_text "Fermer"; sleep 1
 tap_text "IA"; shot 11_ai_panel 3
 tap_text "Valider"; sleep 1
-tap_text "Format"; shot 12_format 2
-tap_text "16:9"; shot 13_format_16_9 4
+tap_text "Audio"; shot 12_audio 2
 tap_text "Valider"; sleep 1
-tap_text "Audio"; shot 14_audio 2
+# Select the clip on the timeline (its label shows the clip duration, e.g. 0:09.0).
+tap_text 're:\d+:\d\d\.\d'; shot 13_clip_selected 2
+tap_text "Filtres"; shot 14_filters 4
+tap_text "Cinéma"; shot 15_filter_cinema 4
 tap_text "Valider"; sleep 1
-tap_text "Exporter"; shot 15_export_sheet 3
-tap_text "Exporter et enregistrer dans la galerie"; shot 16_exporting 6
-shot 17_export_done 40
+tap_text "Réglages"; shot 16_adjust 2
+tap_text "Valider"; sleep 1
+tap_text "Vitesse"; shot 17_speed 2
+tap_text "2.0x"; shot 18_speed_2x 4
+tap_text "Valider"; sleep 1
+tap_text "Diviser"; shot 19_split 3
+tap_text "Fermer"; sleep 1
+tap_text "Exporter"; shot 20_export_sheet 3
+tap_text "Exporter et enregistrer dans la galerie"; shot 21_exporting 6
+shot 22_export_done 45
 adb shell input keyevent KEYCODE_BACK
 sleep 2
 adb shell input keyevent KEYCODE_BACK
-shot 18_back_home 4
+shot 23_back_home 4
+tap_text "Thème"; shot 24_home_light 3
 
 adb logcat -d > logcat.txt
 if grep -q "FATAL EXCEPTION" logcat.txt; then
@@ -87,4 +99,22 @@ if grep -q "FATAL EXCEPTION" logcat.txt; then
 else
   echo 0 > crash_status.txt
 fi
+# Print small JPEG copies of the screenshots in the log (artifacts may not be reachable everywhere).
+python3 -m pip install --quiet pillow >/dev/null 2>&1 || true
+python3 - <<'PY' || true
+import base64, glob, io, os
+from PIL import Image
+for f in sorted(glob.glob("shots/*.png")):
+    try:
+        im = Image.open(f).convert("RGB")
+        im.thumbnail((360, 800))
+        buf = io.BytesIO(); im.save(buf, "JPEG", quality=60)
+        print("SHOT-BEGIN " + os.path.basename(f))
+        b = base64.b64encode(buf.getvalue()).decode()
+        for i in range(0, len(b), 3000):
+            print("SHOT-DATA " + b[i:i+3000])
+        print("SHOT-END")
+    except Exception as e:
+        print("shot error", f, e)
+PY
 exit 0
