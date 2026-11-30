@@ -1,399 +1,152 @@
 package com.tahiedit.app
 
+import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.viewinterop.AndroidView
-import androidx.media3.common.MediaItem
-import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.ui.PlayerView
-import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.auth.FirebaseUser
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.remember
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.ViewModelStoreOwner
+import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.tahiedit.app.data.ThemeMode
+import com.tahiedit.app.ui.account.AccountScreen
+import com.tahiedit.app.ui.editor.EditorScreen
+import com.tahiedit.app.ui.home.AutoMontageScreen
+import com.tahiedit.app.ui.home.HomeScreen
+import com.tahiedit.app.ui.home.HomeViewModel
+import com.tahiedit.app.ui.theme.TahiTheme
+import com.tahiedit.app.ui.theme.isDark
+import kotlinx.coroutines.flow.MutableStateFlow
 
-private val Dark = Color(0xFF151515)
-private val Panel = Color(0xFF252525)
-private val Accent = Color(0xFF9C70FF)
+sealed interface Screen {
+    data object Home : Screen
+    data class Editor(val projectId: String) : Screen
+    data object Account : Screen
+    data object AutoMontage : Screen
+}
 
 class MainActivity : ComponentActivity() {
+
+    /** Media shared to TahiEdit from the gallery ("Modifier avec…"). */
+    private val incoming = MutableStateFlow<List<Uri>>(emptyList())
+
     override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
+        )
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) handleIntent(intent)
+        val settings = app.settings
         setContent {
-            MaterialTheme {
-                TahiEditApp()
-            }
-        }
-    }
-}
-
-@Composable
-fun TahiEditApp() {
-    val auth = remember { FirebaseAuth.getInstance() }
-    var currentUser by remember {
-        mutableStateOf<FirebaseUser?>(auth.currentUser)
-    }
-
-    DisposableEffect(auth) {
-        val listener = FirebaseAuth.AuthStateListener {
-            currentUser = it.currentUser
-        }
-        auth.addAuthStateListener(listener)
-        onDispose {
-            auth.removeAuthStateListener(listener)
-        }
-    }
-
-    if (currentUser == null) {
-        AuthScreen(auth)
-    } else {
-        VideoEditorScreen(
-            email = currentUser?.email ?: "",
-            onLogout = { auth.signOut() }
-        )
-    }
-}
-
-@Composable
-fun AuthScreen(auth: FirebaseAuth) {
-    var email by remember { mutableStateOf("") }
-    var password by remember { mutableStateOf("") }
-    var isRegister by remember { mutableStateOf(false) }
-    var loading by remember { mutableStateOf(false) }
-    var errorMessage by remember { mutableStateOf("") }
-    var successMessage by remember { mutableStateOf("") }
-
-    Surface(
-        modifier = Modifier.fillMaxSize(),
-        color = Dark
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
-        ) {
-            Text(
-                "TAHIEDIT",
-                color = Accent,
-                fontSize = 34.sp
-            )
-
-            Spacer(Modifier.height(12.dp))
-
-            Text(
-                if (isRegister) "Créer un compte" else "Connexion",
-                color = Color.White,
-                fontSize = 23.sp
-            )
-
-            Spacer(Modifier.height(24.dp))
-
-            OutlinedTextField(
-                value = email,
-                onValueChange = {
-                    email = it
-                    errorMessage = ""
-                },
-                label = { Text("Adresse e-mail") },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(
-                    keyboardType = KeyboardType.Email
-                ),
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            Spacer(Modifier.height(12.dp))
-
-            OutlinedTextField(
-                value = password,
-                onValueChange = {
-                    password = it
-                    errorMessage = ""
-                },
-                label = { Text("Mot de passe") },
-                singleLine = true,
-                visualTransformation = PasswordVisualTransformation(),
-                keyboardOptions = KeyboardOptions(
-                    keyboardType = KeyboardType.Password
-                ),
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            Spacer(Modifier.height(16.dp))
-
-            if (errorMessage.isNotEmpty()) {
-                Text(errorMessage, color = Color.Red)
-            }
-
-            if (successMessage.isNotEmpty()) {
-                Text(successMessage, color = Color.Green)
-            }
-
-            Button(
-                onClick = {
-                    if (email.isBlank() || password.isBlank()) {
-                        errorMessage = "Remplis tous les champs."
-                    } else if (password.length < 6) {
-                        errorMessage = "Le mot de passe doit avoir au moins 6 caractères."
-                    } else {
-                        loading = true
-                        errorMessage = ""
-                        successMessage = ""
-
-                        val task = if (isRegister) {
-                            auth.createUserWithEmailAndPassword(
-                                email.trim(),
-                                password
-                            )
-                        } else {
-                            auth.signInWithEmailAndPassword(
-                                email.trim(),
-                                password
-                            )
-                        }
-
-                        task.addOnCompleteListener { result ->
-                            loading = false
-                            if (result.isSuccessful) {
-                                successMessage = "Connexion réussie."
-                            } else {
-                                errorMessage =
-                                    result.exception?.localizedMessage
-                                        ?: "Une erreur est survenue."
-                            }
-                        }
-                    }
-                },
-                enabled = !loading,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(52.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = Accent
-                )
-            ) {
-                Text(
-                    if (loading) "Patiente..." 
-                    else if (isRegister) "Créer mon compte"
-                    else "Se connecter"
-                )
-            }
-
-            Spacer(Modifier.height(16.dp))
-
-            TextButton(
-                onClick = {
-                    isRegister = !isRegister
-                    errorMessage = ""
-                    successMessage = ""
-                }
-            ) {
-                Text(
-                    if (isRegister)
-                        "J'ai déjà un compte : me connecter"
-                    else
-                        "Créer un nouveau compte",
-                    color = Color.White
+            val mode by settings.theme.collectAsState()
+            TahiTheme(mode) {
+                val dark = isDark(mode)
+                App(
+                    themeMode = mode,
+                    darkNow = dark,
+                    onTheme = settings::setTheme,
+                    incoming = incoming,
                 )
             }
         }
     }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleIntent(intent)
+    }
+
+    private fun handleIntent(intent: Intent?) {
+        intent ?: return
+        val uris: List<Uri> = when (intent.action) {
+            Intent.ACTION_SEND -> listOfNotNull(
+                if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+                else @Suppress("DEPRECATION") intent.getParcelableExtra(Intent.EXTRA_STREAM)
+            )
+            Intent.ACTION_SEND_MULTIPLE -> (
+                if (Build.VERSION.SDK_INT >= 33) intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)
+                else @Suppress("DEPRECATION") intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM)
+                ).orEmpty()
+            else -> emptyList()
+        }
+        if (uris.isNotEmpty()) incoming.value = uris
+    }
 }
 
 @Composable
-fun VideoEditorScreen(
-    email: String,
-    onLogout: () -> Unit
+private fun App(
+    themeMode: ThemeMode,
+    darkNow: Boolean,
+    onTheme: (ThemeMode) -> Unit,
+    incoming: MutableStateFlow<List<Uri>>,
 ) {
-    var videoUri by remember { mutableStateOf<Uri?>(null) }
+    val stack = remember { mutableStateListOf<Screen>(Screen.Home) }
+    val homeVm: HomeViewModel = viewModel()
+    val shared by incoming.collectAsState()
 
-    val context = LocalContext.current
-
-    val picker = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri != null) videoUri = uri
+    fun push(s: Screen) { stack.add(s) }
+    fun pop() { if (stack.size > 1) stack.removeAt(stack.lastIndex) }
+    fun openProject(id: String) {
+        // Replace the auto-montage screen if we came from it.
+        if (stack.lastOrNull() == Screen.AutoMontage) stack.removeAt(stack.lastIndex)
+        push(Screen.Editor(id))
     }
 
-    val exoPlayer = remember {
-        ExoPlayer.Builder(context).build()
-    }
-
-    DisposableEffect(exoPlayer) {
-        onDispose {
-            exoPlayer.release()
+    LaunchedEffect(shared) {
+        if (shared.isNotEmpty()) {
+            val uris = shared
+            incoming.value = emptyList()
+            homeVm.createProject(uris, null) { id -> openProject(id) }
         }
     }
 
-    LaunchedEffect(videoUri) {
-        videoUri?.let {
-            exoPlayer.setMediaItem(MediaItem.fromUri(it))
-            exoPlayer.prepare()
-        }
-    }
+    BackHandler(enabled = stack.size > 1 && stack.last() !is Screen.Editor) { pop() }
 
-    Surface(
-        modifier = Modifier.fillMaxSize(),
-        color = Dark
-    ) {
-        Column(
-            modifier = Modifier.fillMaxSize()
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(Panel)
-                    .padding(12.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    "TAHIEDIT",
-                    color = Color.White,
-                    fontSize = 23.sp
-                )
-
-                Column(horizontalAlignment = Alignment.End) {
-                    Text(
-                        email,
-                        color = Color.LightGray,
-                        fontSize = 10.sp
-                    )
-                    TextButton(onClick = onLogout) {
-                        Text("Déconnexion", color = Accent)
+    AnimatedContent(stack.last(), label = "screen", transitionSpec = { fadeIn() togetherWith fadeOut() }) { screen ->
+        when (screen) {
+            Screen.Home -> HomeScreen(
+                vm = homeVm,
+                themeMode = themeMode,
+                darkNow = darkNow,
+                onToggleTheme = { onTheme(if (darkNow) ThemeMode.LIGHT else ThemeMode.DARK) },
+                onOpenProject = ::openProject,
+                onOpenAccount = { push(Screen.Account) },
+                onOpenAutoMontage = { push(Screen.AutoMontage) },
+            )
+            is Screen.Editor -> {
+                // Each opened project gets its own ViewModel (player, undo history), released on exit.
+                val owner = remember(screen.projectId) {
+                    object : ViewModelStoreOwner {
+                        override val viewModelStore = ViewModelStore()
+                    }
+                }
+                DisposableEffect(owner) { onDispose { owner.viewModelStore.clear() } }
+                CompositionLocalProvider(LocalViewModelStoreOwner provides owner) {
+                    EditorScreen(screen.projectId) {
+                        pop()
+                        homeVm.refresh()
                     }
                 }
             }
-
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-                contentAlignment = Alignment.Center
-            ) {
-                if (videoUri != null) {
-                    AndroidView(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .aspectRatio(16f / 9f),
-                        factory = { viewContext ->
-                            PlayerView(viewContext).apply {
-                                player = exoPlayer
-                                useController = true
-                            }
-                        }
-                    )
-                } else {
-                    Text(
-                        "Votre aperçu vidéo apparaîtra ici",
-                        color = Color.White
-                    )
-                }
-            }
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(12.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly
-            ) {
-                EditorButton("Importer") {
-                    picker.launch(arrayOf("video/*"))
-                }
-
-                EditorButton("Lecture") {
-                    if (videoUri != null) exoPlayer.play()
-                }
-
-                EditorButton("Pause") {
-                    exoPlayer.pause()
-                }
-            }
-
-            Text(
-                "TIMELINE",
-                color = Color.White,
-                modifier = Modifier.padding(16.dp)
-            )
-
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(Panel)
-                    .padding(16.dp)
-            ) {
-                Text("Piste vidéo", color = Color.White)
-                Spacer(Modifier.height(8.dp))
-
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .background(
-                            Color(0xFF45405A),
-                            RoundedCornerShape(8.dp)
-                        ),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        if (videoUri == null)
-                            "Importez une vidéo"
-                        else
-                            "CLIP VIDÉO",
-                        color = Color.White
-                    )
-                }
-
-                Spacer(Modifier.height(16.dp))
-
-                Text("Piste audio", color = Color.White)
-                Spacer(Modifier.height(8.dp))
-
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(38.dp)
-                        .background(
-                            Color(0xFF315D48),
-                            RoundedCornerShape(8.dp)
-                        ),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text("Piste audio", color = Color.White)
-                }
-            }
+            Screen.Account -> AccountScreen(themeMode, onTheme) { pop() }
+            Screen.AutoMontage -> AutoMontageScreen(homeVm, onBack = { pop() }, onOpenProject = ::openProject)
         }
-    }
-}
-
-@Composable
-fun EditorButton(
-    title: String,
-    onClick: () -> Unit
-) {
-    Button(
-        onClick = onClick,
-        colors = ButtonDefaults.buttonColors(
-            containerColor = Accent
-        )
-    ) {
-        Text(title)
     }
 }

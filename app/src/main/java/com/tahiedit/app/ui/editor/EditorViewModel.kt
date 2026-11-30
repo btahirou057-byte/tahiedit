@@ -186,6 +186,10 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     fun select(s: Selection) { _selection.value = s }
 
+    private val _textEditRequest = MutableStateFlow(0)
+    val textEditRequest: StateFlow<Int> = _textEditRequest
+    fun requestTextEdit() { _textEditRequest.value++ }
+
     val position: Long get() = preview.position.value
 
     fun rename(name: String) = edit { it.copy(name = name.ifBlank { it.name }) }
