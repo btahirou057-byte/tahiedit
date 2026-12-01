@@ -532,14 +532,14 @@ private fun OverlayBlock(
         val pk = peaks
         if (pk != null && pk.isNotEmpty()) {
             Canvas(Modifier.fillMaxSize()) {
-                val stepPx = 3f * density
+                val stepPx = 3f * this.density
                 var px = 0f
                 val mid = size.height / 2
                 while (px < size.width) {
                     val ms = waveFromMs + (px / pxPerMs).toLong()
                     val v = pk.getOrElse((ms / com.tahiedit.app.media.Waveforms.BUCKET_MS).toInt()) { 0f } * volume.coerceAtMost(1.5f)
                     val hh = (v * size.height * 0.45f).coerceAtLeast(1f)
-                    drawLine(Color.White.copy(alpha = 0.45f), Offset(px, mid - hh), Offset(px, mid + hh), 2f * density * 0.6f)
+                    drawLine(Color.White.copy(alpha = 0.45f), Offset(px, mid - hh), Offset(px, mid + hh), 1.2f * this.density)
                     px += stepPx
                 }
             }
