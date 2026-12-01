@@ -23,6 +23,13 @@ import androidx.compose.material.icons.automirrored.rounded.Redo
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.FullscreenExit
+import androidx.compose.material.icons.rounded.Fullscreen
+import androidx.compose.material.icons.rounded.Audiotrack
+import androidx.compose.material.icons.rounded.AcUnit
+import androidx.compose.material.icons.rounded.PictureInPicture
+import androidx.compose.material.icons.rounded.Wallpaper
+import androidx.compose.material.icons.rounded.Diamond
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.Animation
 import androidx.compose.material.icons.rounded.AutoAwesome
@@ -99,6 +106,7 @@ enum class PanelKind(val title: String) {
     TEXT("Texte"), STICKERS("Autocollants et emojis"), STICKER_EDIT("Autocollant"),
     AUDIO_ADD("Ajouter du son"), AUDIO_EDIT("Audio"), RECORD("Enregistrer une voix"), TTS("Texte en voix"),
     FORMAT("Format de la vidéo"), AI("Outils IA"), SUBTITLES("Sous-titres automatiques"), AUTOMONTAGE("Montage automatique"),
+    CANVAS("Arrière-plan"),
 }
 
 @Composable
@@ -119,6 +127,7 @@ fun EditorScreen(projectId: String, onBack: () -> Unit) {
     var textTab by remember { mutableIntStateOf(0) }
     var showExport by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf(false) }
+    var fullscreen by remember { mutableStateOf(false) }
     val snackbar = remember { SnackbarHostState() }
 
     KeepScreenOn()
@@ -134,10 +143,12 @@ fun EditorScreen(projectId: String, onBack: () -> Unit) {
         val c = vm.selectedClip()
         if (uri != null && c != null) vm.replaceClip(c.id, uri)
     }
+    val pickOverlay = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> if (uri != null) vm.addStickerFromImage(uri) }
     fun addMedia() = pickMedia.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
 
     BackHandler {
         when {
+            fullscreen -> fullscreen = false
             panel != null -> panel = null
             selection != Selection.None -> vm.select(Selection.None)
             else -> { vm.saveNow(); onBack() }
@@ -150,7 +161,7 @@ fun EditorScreen(projectId: String, onBack: () -> Unit) {
             Text("Chargement…", Modifier.align(Alignment.Center))
         } else Column(Modifier.fillMaxSize().systemBarsPadding()) {
             // Top bar
-            Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (!fullscreen) Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { vm.saveNow(); onBack() }) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Retour") }
                 Text(
                     p.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -172,12 +183,16 @@ fun EditorScreen(projectId: String, onBack: () -> Unit) {
                 ) { Icon(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (playing) "Pause" else "Lecture", tint = Color.White) }
                 Row(Modifier.weight(1f), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.End) {
                     TextButton(onClick = { vm.preview.seekTo(0) }) { Text("⏮") }
-                    TextButton(onClick = { vm.preview.seekTo(p.durationMs) }) { Text("⏭") }
+                    IconButton(onClick = { fullscreen = !fullscreen }) {
+                        Icon(if (fullscreen) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen, if (fullscreen) "Quitter le plein écran" else "Plein écran")
+                    }
                 }
             }
 
             val current = panel
-            if (current == null) {
+            if (fullscreen) {
+                // Only the preview and transport are visible.
+            } else if (current == null) {
                 Timeline(
                     vm, p, Modifier.fillMaxWidth().height(200.dp),
                     onAddMedia = ::addMedia,
@@ -188,6 +203,7 @@ fun EditorScreen(projectId: String, onBack: () -> Unit) {
                     addMedia = ::addMedia,
                     replace = { pickReplace.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) },
                     openText = { tab -> textTab = tab; panel = PanelKind.TEXT },
+                    overlayImage = { pickOverlay.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
                 )
             } else {
                 Column(Modifier.fillMaxWidth().heightIn(min = 160.dp, max = 340.dp).background(MaterialTheme.colorScheme.surfaceContainer)) {
@@ -224,6 +240,7 @@ private fun BottomTools(
     addMedia: () -> Unit,
     replace: () -> Unit,
     openText: (Int) -> Unit,
+    overlayImage: () -> Unit,
 ) {
     Box(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface)) {
         when (selection) {
@@ -235,6 +252,8 @@ private fun BottomTools(
                 ToolButton(Icons.Rounded.ClosedCaption, "Sous-titres") { open(PanelKind.SUBTITLES) }
                 ToolButton(Icons.Rounded.AutoAwesome, "IA") { open(PanelKind.AI) }
                 ToolButton(Icons.Rounded.AspectRatio, "Format") { open(PanelKind.FORMAT) }
+                ToolButton(Icons.Rounded.Wallpaper, "Arrière-plan") { open(PanelKind.CANVAS) }
+                ToolButton(Icons.Rounded.PictureInPicture, "Superposition", onClick = overlayImage)
                 ToolButton(Icons.Rounded.ContentCut, "Diviser", enabled = p.clips.isNotEmpty()) { vm.splitAtPlayhead() }
             }
             is Selection.ClipSel -> {
@@ -242,6 +261,7 @@ private fun BottomTools(
                 if (clip != null) ToolRow {
                     ToolButton(Icons.Rounded.Close, "Fermer") { vm.select(Selection.None) }
                     ToolButton(Icons.Rounded.ContentCut, "Diviser") { vm.splitAtPlayhead() }
+                    ToolButton(Icons.Rounded.Diamond, "Image clé", selected = vm.hasKeyframeAtPlayhead()) { vm.toggleKeyframe() }
                     ToolButton(Icons.Rounded.Speed, if (clip.isImage) "Durée" else "Vitesse") { open(PanelKind.SPEED) }
                     ToolButton(Icons.AutoMirrored.Rounded.VolumeUp, "Volume", enabled = !clip.isImage) { open(PanelKind.VOLUME) }
                     ToolButton(Icons.Rounded.FilterVintage, "Filtres") { open(PanelKind.FILTERS) }
@@ -249,6 +269,8 @@ private fun BottomTools(
                     ToolButton(Icons.Rounded.AutoFixHigh, "Effets") { open(PanelKind.EFFECTS) }
                     ToolButton(Icons.Rounded.Crop, "Recadrer") { open(PanelKind.CROP) }
                     ToolButton(Icons.Rounded.Animation, "Animation") { open(PanelKind.ANIMATION) }
+                    ToolButton(Icons.Rounded.AcUnit, "Figer", enabled = !clip.isImage) { vm.freezeFrame() }
+                    ToolButton(Icons.Rounded.Audiotrack, "Extraire audio", enabled = !clip.isImage && clip.hasAudio) { vm.extractAudio(clip.id) }
                     ToolButton(Icons.Rounded.SwapHoriz, "Transition") { open(PanelKind.TRANSITION) }
                     ToolButton(Icons.Rounded.Layers, "Fond vert", enabled = !clip.isImage) { open(PanelKind.CHROMA) }
                     ToolButton(Icons.Rounded.PersonRemove, "Retirer fond", enabled = clip.isImage) { open(PanelKind.BG_REMOVE) }
@@ -264,6 +286,7 @@ private fun BottomTools(
             is Selection.TextSel -> ToolRow {
                 ToolButton(Icons.Rounded.Close, "Fermer") { vm.select(Selection.None) }
                 ToolButton(Icons.Rounded.Edit, "Modifier") { openText(0) }
+                ToolButton(Icons.Rounded.Diamond, "Image clé", selected = vm.hasKeyframeAtPlayhead()) { vm.toggleKeyframe() }
                 ToolButton(Icons.Rounded.FontDownload, "Police") { openText(1) }
                 ToolButton(Icons.Rounded.Palette, "Style") { openText(2) }
                 ToolButton(Icons.Rounded.Animation, "Animation") { openText(3) }
@@ -274,6 +297,7 @@ private fun BottomTools(
             is Selection.StickerSel -> ToolRow {
                 ToolButton(Icons.Rounded.Close, "Fermer") { vm.select(Selection.None) }
                 ToolButton(Icons.Rounded.Tune, "Réglages") { open(PanelKind.STICKER_EDIT) }
+                ToolButton(Icons.Rounded.Diamond, "Image clé", selected = vm.hasKeyframeAtPlayhead()) { vm.toggleKeyframe() }
                 ToolButton(Icons.Rounded.AddPhotoAlternate, "Ajouter") { open(PanelKind.STICKERS) }
                 ToolButton(Icons.Rounded.ContentCopy, "Dupliquer") { vm.duplicateSelected() }
                 ToolButton(Icons.Rounded.Delete, "Supprimer") { vm.deleteSelected() }
@@ -362,6 +386,7 @@ private fun PanelContent(
             )
             PanelKind.SUBTITLES -> SubtitlesPanel(vm)
             PanelKind.AUTOMONTAGE -> AutoMontagePanel(vm)
+            PanelKind.CANVAS -> CanvasPanel(vm, p)
         }
     }
 }

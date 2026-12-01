@@ -85,9 +85,9 @@ class PreviewEngine(private val context: Context) {
 
     /** Only what the CompositionPlayer renders (overlays are drawn by the editor UI). */
     private fun previewKey(p: Project): String = buildString {
-        append(p.aspect.name)
+        append(p.aspect.name).append(p.canvas.hashCode()).append(p.muteClips)
         p.clips.forEach { c ->
-            append('|').append(c.copy(id = "", transitionOut = com.tahiedit.app.model.Transition(), animation = com.tahiedit.app.model.ClipAnimation.NONE, name = "").hashCode())
+            append('|').append(c.copy(id = "", transitionOut = com.tahiedit.app.model.Transition(), animation = com.tahiedit.app.model.ClipAnimation.NONE, name = "", transform = com.tahiedit.app.model.Keyframe(0, 0f, 0f), keyframes = emptyList()).hashCode())
         }
         append("#")
         p.audio.forEach { append(it.copy(name = "", beatsMs = emptyList()).hashCode()).append(',') }

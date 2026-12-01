@@ -65,7 +65,7 @@ object CompositionFactory {
 
     fun build(context: Context, project: Project, opt: Options): Composition {
         require(project.clips.isNotEmpty()) { "Le projet ne contient aucun clip." }
-        val videoItems = project.clips.map { clipItem(it, opt) }
+        val videoItems = project.clips.map { clipItem(it, opt, project) }
         val sequences = ArrayList<EditedMediaItemSequence>()
         sequences.add(
             EditedMediaItemSequence.Builder(videoItems)
@@ -75,7 +75,7 @@ object CompositionFactory {
         val totalMs = project.durationMs
 
         // Replacement sound for clips cleaned by the AI noise reduction.
-        if (project.clips.any { it.cleanAudioPath != null && File(it.cleanAudioPath).exists() }) {
+        if (!project.muteClips && project.clips.any { it.cleanAudioPath != null && File(it.cleanAudioPath).exists() }) {
             val b = EditedMediaItemSequence.Builder(emptyList<EditedMediaItem>()).experimentalSetForceAudioTrack(true)
             project.clips.forEach { c ->
                 val path = c.cleanAudioPath
@@ -117,8 +117,8 @@ object CompositionFactory {
                 overlays.add(
                     AnimatedBitmapOverlay(
                         bitmapAt = { bmp },
-                        startMs = s.startMs, endMs = s.endMs, x = s.x, y = s.y,
-                        scale = s.scale, rotation = s.rotation, animIn = s.anim, animOut = s.anim,
+                        startMs = s.startMs, endMs = s.endMs, transformAt = { s.transformAt(it) },
+                        animIn = s.anim, animOut = s.anim,
                     )
                 )
             }
@@ -138,8 +138,8 @@ object CompositionFactory {
                                 last
                             }
                         },
-                        startMs = t.startMs, endMs = t.endMs, x = t.x, y = t.y,
-                        scale = t.scale, rotation = t.rotation, animIn = t.animIn, animOut = t.animOut,
+                        startMs = t.startMs, endMs = t.endMs, transformAt = { t.transformAt(it) },
+                        animIn = t.animIn, animOut = t.animOut,
                     )
                 )
             }
@@ -154,7 +154,7 @@ object CompositionFactory {
             .build()
     }
 
-    private fun clipItem(c: Clip, opt: Options): EditedMediaItem {
+    private fun clipItem(c: Clip, opt: Options, project: Project): EditedMediaItem {
         val mi = MediaItem.Builder().setUri(Uri.parse(c.uri))
         if (c.isImage) {
             mi.setImageDurationMs(c.durationMs)
@@ -174,13 +174,18 @@ object CompositionFactory {
             video.add(pair.second)
         }
         video.addAll(clipVideoEffects(c))
-        video.add(
-            Presentation.createForWidthAndHeight(
-                opt.width, opt.height,
-                if (c.fit == FitMode.FILL) Presentation.LAYOUT_SCALE_TO_FIT_WITH_CROP else Presentation.LAYOUT_SCALE_TO_FIT,
+        val canvas = project.canvas
+        if (c.fit == FitMode.FIT && canvas.type != com.tahiedit.app.model.CanvasType.BLACK) {
+            video.add(CanvasEffect(opt.width, opt.height, canvas.type == com.tahiedit.app.model.CanvasType.BLUR, canvas.color.toInt(), canvas.blur))
+        } else {
+            video.add(
+                Presentation.createForWidthAndHeight(
+                    opt.width, opt.height,
+                    if (c.fit == FitMode.FILL) Presentation.LAYOUT_SCALE_TO_FIT_WITH_CROP else Presentation.LAYOUT_SCALE_TO_FIT,
+                )
             )
-        )
-        val vol = if (c.cleanAudioPath != null && File(c.cleanAudioPath).exists()) 0f else c.volume
+        }
+        val vol = if (project.muteClips || (c.cleanAudioPath != null && File(c.cleanAudioPath).exists())) 0f else c.volume
         if (!c.isImage) audio.add(volumeProcessor(vol))
 
         val b = EditedMediaItem.Builder(mi.build()).setEffects(Effects(audio, video))
@@ -324,10 +329,7 @@ private class AnimatedBitmapOverlay(
     private val bitmapAt: (reveal: Float) -> Bitmap,
     private val startMs: Long,
     private val endMs: Long,
-    private val x: Float,
-    private val y: Float,
-    private val scale: Float,
-    private val rotation: Float,
+    private val transformAt: (Long) -> com.tahiedit.app.model.Transform,
     private val animIn: com.tahiedit.app.model.TextAnim,
     private val animOut: com.tahiedit.app.model.TextAnim,
 ) : BitmapOverlay() {
@@ -340,14 +342,15 @@ private class AnimatedBitmapOverlay(
     override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings {
         val st = OverlayRenderer.animState(startMs, endMs, animIn, animOut, presentationTimeUs / 1000)
         if (!st.visible) return StaticOverlaySettings.Builder().setAlphaScale(0f).build()
-        val ax = ((x + st.dx) * 2f - 1f).coerceIn(-1f, 1f)
-        val ay = (1f - (y + st.dy) * 2f).coerceIn(-1f, 1f)
-        val s = (scale * st.scale).coerceAtLeast(0.01f)
+        val tr = transformAt(presentationTimeUs / 1000 - startMs)
+        val ax = ((tr.x + st.dx) * 2f - 1f).coerceIn(-1f, 1f)
+        val ay = (1f - (tr.y + st.dy) * 2f).coerceIn(-1f, 1f)
+        val s = (tr.scale * st.scale).coerceAtLeast(0.01f)
         return StaticOverlaySettings.Builder()
-            .setAlphaScale(st.alpha)
+            .setAlphaScale((st.alpha * tr.alpha).coerceIn(0f, 1f))
             .setBackgroundFrameAnchor(ax, ay)
             .setScale(s, s)
-            .setRotationDegrees(-rotation)
+            .setRotationDegrees(-tr.rotation)
             .build()
     }
 }

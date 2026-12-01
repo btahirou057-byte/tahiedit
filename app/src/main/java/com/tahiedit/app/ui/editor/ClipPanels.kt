@@ -179,7 +179,9 @@ fun CropPanel(vm: EditorViewModel, clip: Clip) {
         ToolButton(Icons.AutoMirrored.Rounded.RotateRight, "Pivoter 90°") { vm.updateClip(clip.id) { it.copy(rotation = (it.rotation + 90) % 360) } }
         ToolButton(Icons.Rounded.Flip, "Miroir H", selected = clip.flipH) { vm.updateClip(clip.id) { it.copy(flipH = !it.flipH) } }
         ToolButton(Icons.Rounded.Flip, "Miroir V", selected = clip.flipV, modifier = Modifier.rotate(90f)) { vm.updateClip(clip.id) { it.copy(flipV = !it.flipV) } }
-        ToolButton(Icons.Rounded.RestartAlt, "Réinitialiser") { vm.updateClip(clip.id) { it.copy(rotation = 0, flipH = false, flipV = false, crop = CropRect()) } }
+        ToolButton(Icons.Rounded.RestartAlt, "Réinitialiser") {
+            vm.updateClip(clip.id) { it.copy(rotation = 0, flipH = false, flipV = false, crop = CropRect(), transform = com.tahiedit.app.model.Keyframe(0, 0f, 0f), keyframes = emptyList()) }
+        }
     }
     Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
         FitMode.entries.forEach { m -> ChoiceChip(m.label, clip.fit == m) { vm.updateClip(clip.id) { it.copy(fit = m) } } }
@@ -319,4 +321,24 @@ fun ChromaPanel(vm: EditorViewModel, clip: Clip) {
 @Composable
 fun Swatch(color: Color, modifier: Modifier = Modifier) {
     Box(modifier.size(20.dp).clip(RoundedCornerShape(6.dp)).background(color).graphicsLayer { })
+}
+
+
+@Composable
+fun CanvasPanel(vm: EditorViewModel, project: com.tahiedit.app.model.Project) {
+    val c = project.canvas
+    Row(Modifier.padding(horizontal = 16.dp)) {
+        com.tahiedit.app.model.CanvasType.entries.forEach { t -> ChoiceChip(t.label, c.type == t) { vm.setCanvas({ it.copy(type = t) }) } }
+    }
+    when (c.type) {
+        com.tahiedit.app.model.CanvasType.COLOR -> ColorRow(c.color) { col -> vm.setCanvas({ it.copy(color = col) }) }
+        com.tahiedit.app.model.CanvasType.BLUR -> LabeledSlider("Intensité du flou", c.blur * 100, 0f..100f, onStart = { vm.checkpoint() }) { v ->
+            vm.setCanvas({ it.copy(blur = v / 100f) }, record = false)
+        }
+        else -> Unit
+    }
+    Text(
+        "Remplit les bandes autour des clips en mode « Ajuster » quand leur format diffère de celui du projet. Pincez la vidéo dans l'aperçu pour la zoomer ou la déplacer.",
+        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp),
+    )
 }

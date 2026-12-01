@@ -161,6 +161,26 @@ fun TextPanel(vm: EditorViewModel, t: TextOverlay, startTab: Int = 0) {
                 ColorRow(t.color) { c -> vm.updateText(t.id) { it.copy(color = c) } }
             }
             2 -> {
+                Text("Styles prêts", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(horizontal = 16.dp))
+                Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextPresets.forEach { pr ->
+                        Box(
+                            Modifier.clip(RoundedCornerShape(10.dp)).background(Color(0xFF3A3A44))
+                                .clickable { vm.updateText(t.id) { pr.apply(it) } }.padding(horizontal = 10.dp, vertical = 8.dp),
+                        ) {
+                            Text(
+                                pr.label, fontSize = 14.sp, fontWeight = FontWeight.Bold,
+                                color = Color(pr.color.toInt()),
+                                modifier = if (pr.bg ushr 24 != 0L) Modifier.background(Color(pr.bg.toInt()), RoundedCornerShape(6.dp)).padding(horizontal = 4.dp) else Modifier,
+                            )
+                        }
+                    }
+                }
+                LabeledSlider("Opacité", t.opacity * 100, 0f..100f, { "${it.toInt()} %" }, onStart = { vm.checkpoint() }) { v -> vm.setOpacity(v / 100f, false) }
+                Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Néon (lueur)", modifier = Modifier.weight(1f))
+                    Switch(t.glow, { v -> vm.updateText(t.id) { it.copy(glow = v) } })
+                }
                 Text("Fond", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(horizontal = 16.dp))
                 ColorRow(t.backgroundColor, allowNone = true) { c -> vm.updateText(t.id) { it.copy(backgroundColor = if (c ushr 24 == 0L) 0 else (c and 0xFFFFFF) or 0xCC000000) } }
                 Text("Contour", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(horizontal = 16.dp))
@@ -239,6 +259,7 @@ fun StickerEditPanel(vm: EditorViewModel, s: StickerOverlay) {
     }
     LabeledSlider("Taille", s.scale * 100, 20f..400f, { "${it.toInt()} %" }, onStart = { vm.checkpoint() }) { v -> vm.updateSticker(s.id, false) { it.copy(scale = v / 100f) } }
     LabeledSlider("Rotation", s.rotation, 0f..360f, { "${it.toInt()}°" }, onStart = { vm.checkpoint() }) { v -> vm.updateSticker(s.id, false) { it.copy(rotation = v) } }
+    LabeledSlider("Opacité", s.opacity * 100, 0f..100f, { "${it.toInt()} %" }, onStart = { vm.checkpoint() }) { v -> vm.setOpacity(v / 100f, false) }
     Text("Astuce : déplacez, pincez et tournez l'autocollant directement sur l'aperçu.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp))
 }
 
@@ -247,7 +268,7 @@ fun StickerEditPanel(vm: EditorViewModel, s: StickerOverlay) {
 @Composable
 fun AudioAddPanel(vm: EditorViewModel, onRecord: () -> Unit, onTts: () -> Unit) {
     val pickAudio = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) vm.addAudio(uri, AudioKind.MUSIC) }
-    val pickVideoAudio = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> if (uri != null) vm.addAudio(uri, AudioKind.MUSIC, "Son extrait") }
+    val pickVideoAudio = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> if (uri != null) vm.addAudioFromVideo(uri) }
     ToolRow {
         ToolButton(Icons.Rounded.LibraryMusic, "Musique") { pickAudio.launch(arrayOf("audio/*")) }
         ToolButton(Icons.Rounded.Mic, "Voix off", onClick = onRecord)
@@ -511,3 +532,25 @@ fun AutoMontagePanel(vm: EditorViewModel) {
         GradientButton("Créer le montage", Modifier.fillMaxWidth().padding(16.dp), Icons.Rounded.AutoAwesome) { vm.autoMontage(style, target, title) }
     }
 }
+
+
+/** Ready-made text looks (one tap). */
+class TextPreset(val label: String, val color: Long, val bg: Long, val stroke: Long, val strokeWidth: Float, val font: FontStyleKey, val glow: Boolean = false, val shadow: Boolean = false) {
+    fun apply(t: TextOverlay) = t.copy(
+        color = color, backgroundColor = bg, strokeColor = stroke, strokeWidth = strokeWidth,
+        font = font, glow = glow, shadow = shadow,
+    )
+}
+
+val TextPresets = listOf(
+    TextPreset("Classique", 0xFFFFFFFF, 0, 0xFF000000, 0f, FontStyleKey.MODERN, shadow = true),
+    TextPreset("Contour", 0xFFFFFFFF, 0, 0xFF000000, 1.6f, FontStyleKey.HEAVY),
+    TextPreset("Jaune viral", 0xFFFFE600, 0, 0xFF000000, 1.8f, FontStyleKey.HEAVY),
+    TextPreset("Bulle", 0xFF111111, 0xFFFFFFFF, 0xFF000000, 0f, FontStyleKey.MODERN),
+    TextPreset("Étiquette", 0xFFFFFFFF, 0xEEE11D48, 0xFF000000, 0f, FontStyleKey.CONDENSED),
+    TextPreset("Néon rose", 0xFFFF4FD8, 0, 0xFF000000, 0f, FontStyleKey.CASUAL, glow = true),
+    TextPreset("Néon bleu", 0xFF4FD8FF, 0, 0xFF000000, 0f, FontStyleKey.MODERN, glow = true),
+    TextPreset("Rétro", 0xFFFF9F1C, 0, 0xFF5B2A86, 1.4f, FontStyleKey.SERIF),
+    TextPreset("Élégant", 0xFFFDE68A, 0, 0xFF000000, 0f, FontStyleKey.SERIF_ITALIC, shadow = true),
+    TextPreset("Machine", 0xFF00FF9C, 0xCC000000, 0xFF000000, 0f, FontStyleKey.MONO),
+)

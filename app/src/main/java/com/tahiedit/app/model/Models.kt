@@ -111,6 +111,49 @@ data class ChromaKey(
     val smoothness: Float = 0.1f,
 )
 
+/**
+ * A keyframe. For clips, x/y are offsets of the frame (fraction of width/height, 0 = centred);
+ * for texts and stickers, x/y are the absolute centre position (0..1).
+ * [timeMs] is relative to the start of the item on the timeline.
+ */
+@Serializable
+data class Keyframe(
+    val timeMs: Long,
+    val x: Float,
+    val y: Float,
+    val scale: Float = 1f,
+    val rotation: Float = 0f,
+    val alpha: Float = 1f,
+)
+
+/** Interpolated transform of an item at a given time. */
+data class Transform(val x: Float, val y: Float, val scale: Float, val rotation: Float, val alpha: Float)
+
+fun List<Keyframe>.interpolate(localMs: Long, base: Transform): Transform {
+    if (isEmpty()) return base
+    val k = sortedBy { it.timeMs }
+    if (localMs <= k.first().timeMs) return k.first().let { Transform(it.x, it.y, it.scale, it.rotation, it.alpha) }
+    if (localMs >= k.last().timeMs) return k.last().let { Transform(it.x, it.y, it.scale, it.rotation, it.alpha) }
+    val i = k.indexOfLast { it.timeMs <= localMs }
+    val a = k[i]
+    val b = k[i + 1]
+    var p = (localMs - a.timeMs).toFloat() / (b.timeMs - a.timeMs).coerceAtLeast(1)
+    p = p * p * (3 - 2 * p) // ease in-out
+    fun lerp(u: Float, v: Float) = u + (v - u) * p
+    return Transform(lerp(a.x, b.x), lerp(a.y, b.y), lerp(a.scale, b.scale), lerp(a.rotation, b.rotation), lerp(a.alpha, b.alpha))
+}
+
+@Serializable
+enum class CanvasType(val label: String) { BLACK("Noir"), COLOR("Couleur"), BLUR("Flou") }
+
+@Serializable
+data class CanvasStyle(
+    val type: CanvasType = CanvasType.BLACK,
+    val color: Long = 0xFF111111,
+    /** 0..1 */
+    val blur: Float = 0.6f,
+)
+
 @Serializable
 data class Clip(
     val id: String = newId(),
@@ -144,7 +187,13 @@ data class Clip(
     val invert: Boolean = false,
     /** WAV produced by the AI noise reduction, replaces the original sound when set. */
     val cleanAudioPath: String? = null,
+    /** Position / zoom / rotation of the frame (used when there are no keyframes). */
+    val transform: Keyframe = Keyframe(0, 0f, 0f),
+    val keyframes: List<Keyframe> = emptyList(),
 ) {
+    fun transformAt(localMs: Long): Transform =
+        keyframes.interpolate(localMs, Transform(transform.x, transform.y, transform.scale, transform.rotation, 1f))
+
     /** Length of the clip on the timeline. */
     val durationMs: Long
         get() = if (kind == MediaKind.IMAGE) (trimEndMs - trimStartMs).coerceAtLeast(100)
@@ -208,7 +257,13 @@ data class TextOverlay(
     val animOut: TextAnim = TextAnim.FADE,
     val isSubtitle: Boolean = false,
     val lane: Int = 0,
-)
+    val glow: Boolean = false,
+    val opacity: Float = 1f,
+    val keyframes: List<Keyframe> = emptyList(),
+) {
+    fun transformAt(localMs: Long): Transform =
+        keyframes.interpolate(localMs, Transform(x, y, scale, rotation, 1f)).let { it.copy(alpha = it.alpha * opacity) }
+}
 
 @Serializable
 data class StickerOverlay(
@@ -226,7 +281,12 @@ data class StickerOverlay(
     val sizeRel: Float = 0.16f,
     val anim: TextAnim = TextAnim.POP,
     val lane: Int = 0,
-)
+    val opacity: Float = 1f,
+    val keyframes: List<Keyframe> = emptyList(),
+) {
+    fun transformAt(localMs: Long): Transform =
+        keyframes.interpolate(localMs, Transform(x, y, scale, rotation, 1f)).let { it.copy(alpha = it.alpha * opacity) }
+}
 
 @Serializable
 enum class AudioKind(val label: String) { MUSIC("Musique"), VOICE("Voix"), SFX("Effet"), TTS("Synthèse vocale") }
@@ -287,6 +347,9 @@ data class Project(
     val export: ExportSettings = ExportSettings(),
     val smartFx: SmartFx = SmartFx(),
     val templateId: String? = null,
+    val canvas: CanvasStyle = CanvasStyle(),
+    /** Mutes the original sound of every clip (music-only edits). */
+    val muteClips: Boolean = false,
 ) {
     val durationMs: Long get() = clips.sumOf { it.durationMs }
 

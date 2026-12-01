@@ -35,6 +35,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.UnfoldMore
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -60,6 +61,9 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.runtime.produceState
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.TextStyle
@@ -172,6 +176,7 @@ fun Timeline(
                                     vm, Selection.TextSel(t.id), selection, t.startMs, t.endMs, pxPerMs, halfPx,
                                     if (t.isSubtitle) colors.text.copy(alpha = 0.75f) else colors.text,
                                     (if (t.isSubtitle) "💬 " else "T  ") + t.text.replace('\n', ' '),
+                                    keyframes = t.keyframes.map { it.timeMs },
                                 )
                             }
                         }
@@ -186,6 +191,7 @@ fun Timeline(
                                 OverlayBlock(
                                     vm, Selection.StickerSel(s.id), selection, s.startMs, s.endMs, pxPerMs, halfPx, colors.sticker,
                                     if (s.imagePath != null) "🖼  Image" else s.emoji,
+                                    keyframes = s.keyframes.map { it.timeMs },
                                 )
                             }
                         }
@@ -204,6 +210,7 @@ fun Timeline(
                                 OverlayBlock(
                                     vm, Selection.AudioSel(a.id), selection, a.startMs, a.endMs, pxPerMs, halfPx, c,
                                     "♪ " + a.name, beats = a.timelineBeats(), volume = a.volume,
+                                    waveUri = a.uri, waveFromMs = a.trimStartMs,
                                 )
                             }
                         }
@@ -211,6 +218,23 @@ fun Timeline(
                 }
                 Spacer(Modifier.height(12.dp))
             }
+        }
+
+        // Track header: mute the original sound of all clips.
+        Column(
+            Modifier.align(Alignment.TopStart).padding(start = 6.dp, top = 26.dp).zIndex(6f)
+                .size(46.dp).clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                .clickable { vm.toggleMuteClips() },
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
+        ) {
+            Icon(
+                if (project.muteClips) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
+                if (project.muteClips) "Rétablir le son des clips" else "Couper le son des clips",
+                tint = if (project.muteClips) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.size(18.dp),
+            )
+            Text(if (project.muteClips) "Muet" else "Son", fontSize = 9.sp, color = MaterialTheme.colorScheme.onSurface)
         }
 
         // Playhead
@@ -319,6 +343,7 @@ private fun VideoTrack(
                 ) {
                     ClipThumbnails(clip, w, pxPerMs)
                     if (selected) Box(Modifier.fillMaxSize().border(2.dp, Color.White, RoundedCornerShape(8.dp)))
+                    if (selected) KeyframeMarks(clip.keyframes.map { it.timeMs }, pxPerMs)
                     Row(
                         Modifier.align(Alignment.BottomStart).padding(3.dp)
                             .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(4.dp)).padding(horizontal = 4.dp),
@@ -399,16 +424,18 @@ private fun ClipThumbnails(clip: Clip, widthPx: Float, pxPerMs: Float) {
 }
 
 @Composable
-private fun TrimHandle(modifier: Modifier, onDrag: (Float, Boolean) -> Unit) {
+private fun TrimHandle(modifier: Modifier, onStart: () -> Unit = {}, onDrag: (Float, Boolean) -> Unit) {
     var first by remember { mutableStateOf(true) }
+    val currentStart by rememberUpdatedState(onStart)
+    val currentDrag by rememberUpdatedState(onDrag)
     Box(
         modifier.width(16.dp).fillMaxHeight().background(Color.White)
             .pointerInput(Unit) {
                 detectHorizontalDragGestures(
-                    onDragStart = { first = true },
+                    onDragStart = { first = true; currentStart() },
                     onHorizontalDrag = { change, d ->
                         change.consume()
-                        onDrag(d, first)
+                        currentDrag(d, first)
                         first = false
                     },
                 )
@@ -432,13 +459,44 @@ private fun OverlayBlock(
     label: String,
     beats: List<Long> = emptyList(),
     volume: Float = 1f,
+    keyframes: List<Long> = emptyList(),
+    waveUri: String? = null,
+    waveFromMs: Long = 0,
 ) {
     val density = LocalDensity.current
+    val context = LocalContext.current
+    val haptics = LocalHapticFeedback.current
     val selected = current == sel
     val currentPx by rememberUpdatedState(pxPerMs)
+    val curStart by rememberUpdatedState(startMs)
+    val curEnd by rememberUpdatedState(endMs)
     val x = halfPx + startMs * pxPerMs
     val w = ((endMs - startMs) * pxPerMs).coerceAtLeast(with(density) { 8.dp.toPx() })
-    var firstMove by remember { mutableStateOf(true) }
+    val snapPx = with(density) { 10.dp.toPx() }
+    val id = when (sel) {
+        is Selection.TextSel -> sel.id
+        is Selection.StickerSel -> sel.id
+        is Selection.AudioSel -> sel.id
+        else -> ""
+    }
+    val peaks by produceState<FloatArray?>(null, waveUri) {
+        value = if (waveUri != null) com.tahiedit.app.media.Waveforms.peaks(context, waveUri) else null
+    }
+
+    /** Drag helper: computes the new range from the gesture origin, with magnetic snapping. */
+    class DragState { var s0 = 0L; var e0 = 0L; var acc = 0f; var snapped: Long? = null }
+    val drag = remember { DragState() }
+    fun snap(t: Long): Long {
+        val tol = (snapPx / currentPx).toLong()
+        val target = vm.snapPoints(id).minByOrNull { kotlin.math.abs(it - t) }
+        return if (target != null && kotlin.math.abs(target - t) <= tol) target else t
+    }
+    fun feedback(value: Long?) {
+        if (value != null && value != drag.snapped) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        drag.snapped = value
+    }
+    val total = vm.project.value?.durationMs ?: 0L
+
     Box(
         Modifier
             .offset { IntOffset(x.roundToInt(), with(density) { 2.dp.toPx() }.roundToInt()) }
@@ -452,39 +510,86 @@ private fun OverlayBlock(
             .pointerInput(sel, selected) {
                 if (!selected) return@pointerInput
                 detectHorizontalDragGestures(
-                    onDragStart = { firstMove = true },
+                    onDragStart = { vm.checkpoint(); drag.s0 = curStart; drag.e0 = curEnd; drag.acc = 0f; drag.snapped = null },
                     onHorizontalDrag = { change, d ->
                         change.consume()
-                        if (firstMove) { vm.checkpoint(); firstMove = false }
-                        vm.shiftOverlay(sel, (d / currentPx).toLong())
+                        drag.acc += d
+                        val len = drag.e0 - drag.s0
+                        var ns = (drag.s0 + (drag.acc / currentPx).toLong()).coerceAtLeast(0)
+                        val bySnapStart = snap(ns)
+                        val bySnapEnd = snap(ns + len) - len
+                        ns = when {
+                            bySnapStart != ns -> { feedback(bySnapStart); bySnapStart }
+                            bySnapEnd != ns -> { feedback(bySnapEnd + len); bySnapEnd }
+                            else -> { feedback(null); ns }
+                        }.coerceAtLeast(0)
+                        if (sel !is Selection.AudioSel) ns = ns.coerceAtMost((total - len).coerceAtLeast(0))
+                        vm.setRange(sel, ns, ns + len)
                     },
                 )
             },
     ) {
+        val pk = peaks
+        if (pk != null && pk.isNotEmpty()) {
+            Canvas(Modifier.fillMaxSize()) {
+                val stepPx = 3f * density
+                var px = 0f
+                val mid = size.height / 2
+                while (px < size.width) {
+                    val ms = waveFromMs + (px / pxPerMs).toLong()
+                    val v = pk.getOrElse((ms / com.tahiedit.app.media.Waveforms.BUCKET_MS).toInt()) { 0f } * volume.coerceAtMost(1.5f)
+                    val hh = (v * size.height * 0.45f).coerceAtLeast(1f)
+                    drawLine(Color.White.copy(alpha = 0.45f), Offset(px, mid - hh), Offset(px, mid + hh), 2f * density * 0.6f)
+                    px += stepPx
+                }
+            }
+        }
         if (beats.isNotEmpty()) {
             Canvas(Modifier.fillMaxSize()) {
                 beats.forEach { b ->
                     val bx = (b - startMs) * pxPerMs
-                    if (bx in 0f..size.width) drawLine(Color.White.copy(alpha = 0.5f), Offset(bx, size.height * 0.6f), Offset(bx, size.height), 1.5f)
+                    if (bx in 0f..size.width) drawLine(Color.White.copy(alpha = 0.7f), Offset(bx, size.height * 0.7f), Offset(bx, size.height), 1.5f)
                 }
             }
-        }
-        if (volume < 1f && volume >= 0f) {
-            Box(Modifier.fillMaxWidth().height(2.dp).align(Alignment.TopStart).offset(y = with(density) { ((1f - volume) * 20f).toDp() }).background(Color.White.copy(alpha = 0.7f)))
         }
         Text(
             label, color = Color.White, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
             modifier = Modifier.align(Alignment.CenterStart).padding(horizontal = if (selected) 18.dp else 6.dp),
         )
         if (selected) {
-            TrimHandle(Modifier.align(Alignment.CenterStart)) { d, first ->
-                if (first) vm.checkpoint()
-                vm.shiftOverlay(sel, (d / currentPx).toLong(), startOnly = true)
+            KeyframeMarks(keyframes, pxPerMs)
+            TrimHandle(Modifier.align(Alignment.CenterStart), onStart = { vm.checkpoint(); drag.s0 = curStart; drag.e0 = curEnd; drag.acc = 0f; drag.snapped = null }) { d, _ ->
+                drag.acc += d
+                val raw = drag.s0 + (drag.acc / currentPx).toLong()
+                val sn = snap(raw); feedback(if (sn != raw) sn else null)
+                vm.setRange(sel, sn.coerceIn(0, drag.e0 - 200), drag.e0)
             }
-            TrimHandle(Modifier.align(Alignment.CenterEnd)) { d, first ->
-                if (first) vm.checkpoint()
-                vm.shiftOverlay(sel, (d / currentPx).toLong(), endOnly = true)
+            TrimHandle(Modifier.align(Alignment.CenterEnd), onStart = { vm.checkpoint(); drag.s0 = curStart; drag.e0 = curEnd; drag.acc = 0f; drag.snapped = null }) { d, _ ->
+                drag.acc += d
+                val raw = drag.e0 + (drag.acc / currentPx).toLong()
+                val sn = snap(raw); feedback(if (sn != raw) sn else null)
+                val maxEnd = if (sel is Selection.AudioSel) Long.MAX_VALUE else total.coerceAtLeast(drag.s0 + 200)
+                vm.setRange(sel, drag.s0, sn.coerceIn(drag.s0 + 200, maxEnd))
             }
+        }
+    }
+}
+
+/** Diamonds marking keyframes inside a selected block (times relative to the block start). */
+@Composable
+private fun KeyframeMarks(times: List<Long>, pxPerMs: Float) {
+    if (times.isEmpty()) return
+    val c = MaterialTheme.colorScheme.tertiary
+    Canvas(Modifier.fillMaxSize()) {
+        times.forEach { t ->
+            val cx = t * pxPerMs
+            val r = 5f * density
+            val cy = size.height / 2
+            val path = androidx.compose.ui.graphics.Path().apply {
+                moveTo(cx, cy - r); lineTo(cx + r, cy); lineTo(cx, cy + r); lineTo(cx - r, cy); close()
+            }
+            drawPath(path, c)
+            drawPath(path, Color.Black, style = androidx.compose.ui.graphics.drawscope.Stroke(1.2f * density))
         }
     }
 }

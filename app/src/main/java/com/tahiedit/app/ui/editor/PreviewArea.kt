@@ -151,8 +151,13 @@ private fun Overlays(vm: EditorViewModel, project: Project, position: Long, sele
             val showSelected = s.id == selectedId && position in s.startMs..s.endMs
             val bmp = remember(s.emoji, s.imagePath, s.sizeRel, h) { OverlayRenderer.renderSticker(context, s, h) }
             if ((st.visible || showSelected) && bmp != null) {
-                OverlayImage(bmp, s.x + st.dx, s.y + st.dy, s.scale * st.scale, s.rotation, if (showSelected) 1f else st.alpha, fw, fh, s.id == selectedId)
-                placed.add(Placed(s.id, false, s.x * fw, s.y * fh, bmp.width * s.scale, bmp.height * s.scale))
+                val tr = s.transformAt(position - s.startMs)
+                OverlayImage(
+                    bmp, tr.x + if (showSelected) 0f else st.dx, tr.y + if (showSelected) 0f else st.dy,
+                    tr.scale * if (showSelected) 1f else st.scale, tr.rotation,
+                    tr.alpha * if (showSelected) 1f else st.alpha, fw, fh, s.id == selectedId,
+                )
+                placed.add(Placed(s.id, false, tr.x * fw, tr.y * fh, bmp.width * tr.scale, bmp.height * tr.scale))
             }
         }
         for (t in project.texts.sortedBy { if (it.isSubtitle) 1 else 0 }) key(t.id) {
@@ -160,14 +165,16 @@ private fun Overlays(vm: EditorViewModel, project: Project, position: Long, sele
             val showSelected = t.id == selectedId && position in t.startMs..t.endMs
             if (st.visible || showSelected) {
                 val chars = if (showSelected) t.text.length else (t.text.length * st.reveal).toInt()
-                val bmp = remember(t.copy(id = "", startMs = 0, endMs = 0, x = 0f, y = 0f, scale = 1f, rotation = 0f), w, h, chars) {
+                val bmp = remember(t.copy(id = "", startMs = 0, endMs = 0, x = 0f, y = 0f, scale = 1f, rotation = 0f, keyframes = emptyList(), opacity = 1f), w, h, chars) {
                     OverlayRenderer.renderText(t, w, h, chars)
                 }
+                val tr = t.transformAt(position - t.startMs)
                 OverlayImage(
-                    bmp, t.x + if (showSelected) 0f else st.dx, t.y + if (showSelected) 0f else st.dy,
-                    t.scale * if (showSelected) 1f else st.scale, t.rotation, if (showSelected) 1f else st.alpha, fw, fh, t.id == selectedId,
+                    bmp, tr.x + if (showSelected) 0f else st.dx, tr.y + if (showSelected) 0f else st.dy,
+                    tr.scale * if (showSelected) 1f else st.scale, tr.rotation,
+                    tr.alpha * if (showSelected) 1f else st.alpha, fw, fh, t.id == selectedId,
                 )
-                placed.add(Placed(t.id, true, t.x * fw, t.y * fh, bmp.width * t.scale, bmp.height * t.scale))
+                placed.add(Placed(t.id, true, tr.x * fw, tr.y * fh, bmp.width * tr.scale, bmp.height * tr.scale))
             }
         }
 
@@ -193,24 +200,14 @@ private fun Overlays(vm: EditorViewModel, project: Project, position: Long, sele
                     })
                 }
                 .pointerInput(Unit) {
-                    var started = false
+                    var lastMove = 0L
                     detectTransformGestures { _, pan: Offset, zoom, rotation ->
                         val sel = currentSel
-                        if (sel !is Selection.TextSel && sel !is Selection.StickerSel) return@detectTransformGestures
-                        if (!started) { vm.checkpoint(); started = true }
-                        val dx = pan.x / fw
-                        val dy = pan.y / fh
-                        if (sel is Selection.TextSel) vm.updateText(sel.id, record = false) {
-                            it.copy(
-                                x = (it.x + dx).coerceIn(0f, 1f), y = (it.y + dy).coerceIn(0f, 1f),
-                                scale = (it.scale * zoom).coerceIn(0.2f, 6f), rotation = snapAngle(it.rotation + rotation),
-                            )
-                        } else if (sel is Selection.StickerSel) vm.updateSticker(sel.id, record = false) {
-                            it.copy(
-                                x = (it.x + dx).coerceIn(0f, 1f), y = (it.y + dy).coerceIn(0f, 1f),
-                                scale = (it.scale * zoom).coerceIn(0.2f, 8f), rotation = snapAngle(it.rotation + rotation),
-                            )
-                        }
+                        if (sel !is Selection.TextSel && sel !is Selection.StickerSel && sel !is Selection.ClipSel) return@detectTransformGestures
+                        val now = System.currentTimeMillis()
+                        if (now - lastMove > 400) vm.checkpoint() // one undo step per gesture
+                        lastMove = now
+                        vm.transformSelected(pan.x / fw, pan.y / fh, zoom, rotation)
                     }
                 },
         )

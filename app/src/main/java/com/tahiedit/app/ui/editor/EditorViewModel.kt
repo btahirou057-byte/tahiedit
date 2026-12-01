@@ -20,6 +20,10 @@ import com.tahiedit.app.media.MediaProbe
 import com.tahiedit.app.media.SoundLibrary
 import com.tahiedit.app.media.VoiceRecorder
 import com.tahiedit.app.model.AspectRatio
+import com.tahiedit.app.model.CanvasStyle
+import com.tahiedit.app.model.Keyframe
+import com.tahiedit.app.model.Transform
+import com.tahiedit.app.model.interpolate
 import com.tahiedit.app.model.AudioClip
 import com.tahiedit.app.model.AudioKind
 import com.tahiedit.app.model.Clip
@@ -710,6 +714,250 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     fun autoTransitions() = edit { p ->
         val types = listOf(TransitionType.FADE_BLACK, TransitionType.ZOOM_IN, TransitionType.SLIDE_LEFT, TransitionType.FLASH_WHITE)
         p.copy(clips = p.clips.mapIndexed { i, c -> if (i < p.clips.lastIndex) c.copy(transitionOut = Transition(types[i % types.size], 500)) else c })
+    }
+
+    // ---------------------------------------------------------------- keyframes, canvas, freeze, extract
+
+    private fun List<Keyframe>.upsert(local: Long, base: Transform, f: (Keyframe) -> Keyframe): List<Keyframe> {
+        val i = indexOfFirst { kotlin.math.abs(it.timeMs - local) <= KF_TOLERANCE }
+        return if (i >= 0) toMutableList().also { it[i] = f(it[i]) }
+        else (this + f(interpolate(local, base).let { Keyframe(local, it.x, it.y, it.scale, it.rotation, it.alpha) })).sortedBy { it.timeMs }
+    }
+
+    /** Local time of the playhead inside the selected item, or null if outside. */
+    private fun localTime(sel: Selection): Long? {
+        val p = _project.value ?: return null
+        val pos = position
+        return when (sel) {
+            is Selection.ClipSel -> {
+                val i = p.clips.indexOfFirst { it.id == sel.id }
+                if (i < 0) null else (pos - p.clipStarts()[i]).takeIf { it in 0..p.clips[i].durationMs }
+            }
+            is Selection.TextSel -> p.texts.firstOrNull { it.id == sel.id }?.let { (pos - it.startMs).takeIf { l -> l in 0..(it.endMs - it.startMs) } }
+            is Selection.StickerSel -> p.stickers.firstOrNull { it.id == sel.id }?.let { (pos - it.startMs).takeIf { l -> l in 0..(it.endMs - it.startMs) } }
+            else -> null
+        }
+    }
+
+    fun hasKeyframeAtPlayhead(): Boolean {
+        val p = _project.value ?: return false
+        val sel = _selection.value
+        val local = localTime(sel) ?: return false
+        val list = when (sel) {
+            is Selection.ClipSel -> p.clips.firstOrNull { it.id == sel.id }?.keyframes
+            is Selection.TextSel -> p.texts.firstOrNull { it.id == sel.id }?.keyframes
+            is Selection.StickerSel -> p.stickers.firstOrNull { it.id == sel.id }?.keyframes
+            else -> null
+        } ?: return false
+        return list.any { kotlin.math.abs(it.timeMs - local) <= KF_TOLERANCE }
+    }
+
+    /** Adds a keyframe at the playhead, or removes the one already there. */
+    fun toggleKeyframe() {
+        val sel = _selection.value
+        val local = localTime(sel) ?: return toast("Placez la tête de lecture sur l'élément sélectionné.")
+        fun toggle(list: List<Keyframe>, base: Transform): List<Keyframe> {
+            val i = list.indexOfFirst { kotlin.math.abs(it.timeMs - local) <= KF_TOLERANCE }
+            return if (i >= 0) list.toMutableList().apply { removeAt(i) } else list.upsert(local, base) { it }
+        }
+        when (sel) {
+            is Selection.ClipSel -> updateClip(sel.id) { c ->
+                val base = Transform(c.transform.x, c.transform.y, c.transform.scale, c.transform.rotation, 1f)
+                c.copy(keyframes = toggle(c.keyframes, base))
+            }
+            is Selection.TextSel -> updateText(sel.id) { t -> t.copy(keyframes = toggle(t.keyframes, Transform(t.x, t.y, t.scale, t.rotation, 1f))) }
+            is Selection.StickerSel -> updateSticker(sel.id) { t -> t.copy(keyframes = toggle(t.keyframes, Transform(t.x, t.y, t.scale, t.rotation, 1f))) }
+            else -> return
+        }
+        if (hasKeyframeAtPlayhead()) toast("Image clé ajoutée : déplacez la tête de lecture puis modifiez position, taille ou rotation pour animer.")
+    }
+
+    fun clearKeyframes() {
+        when (val sel = _selection.value) {
+            is Selection.ClipSel -> updateClip(sel.id) { it.copy(keyframes = emptyList()) }
+            is Selection.TextSel -> updateText(sel.id) { it.copy(keyframes = emptyList()) }
+            is Selection.StickerSel -> updateSticker(sel.id) { it.copy(keyframes = emptyList()) }
+            else -> Unit
+        }
+    }
+
+    /**
+     * Applies a drag / pinch / rotate gesture made on the preview to the selected item. With
+     * keyframes, the keyframe at the playhead is edited (and created if needed).
+     */
+    fun transformSelected(dx: Float, dy: Float, zoom: Float, rotation: Float) {
+        val sel = _selection.value
+        when (sel) {
+            is Selection.ClipSel -> {
+                val local = localTime(sel)
+                updateClip(sel.id, record = false) { c ->
+                    fun Keyframe.applyRel() = copy(
+                        x = (x + dx).coerceIn(-1.5f, 1.5f), y = (y + dy).coerceIn(-1.5f, 1.5f),
+                        scale = (scale * zoom).coerceIn(0.1f, 8f), rotation = snapAngle(this.rotation + rotation),
+                    )
+                    if (c.keyframes.isEmpty() || local == null) c.copy(transform = c.transform.applyRel())
+                    else c.copy(keyframes = c.keyframes.upsert(local, Transform(c.transform.x, c.transform.y, c.transform.scale, c.transform.rotation, 1f)) { it.applyRel() })
+                }
+            }
+            is Selection.TextSel -> {
+                val local = localTime(sel)
+                updateText(sel.id, record = false) { t ->
+                    if (t.keyframes.isEmpty() || local == null) {
+                        t.copy(x = (t.x + dx).coerceIn(0f, 1f), y = (t.y + dy).coerceIn(0f, 1f), scale = (t.scale * zoom).coerceIn(0.2f, 6f), rotation = snapAngle(t.rotation + rotation))
+                    } else t.copy(keyframes = t.keyframes.upsert(local, Transform(t.x, t.y, t.scale, t.rotation, 1f)) { k ->
+                        k.copy(x = (k.x + dx).coerceIn(0f, 1f), y = (k.y + dy).coerceIn(0f, 1f), scale = (k.scale * zoom).coerceIn(0.2f, 6f), rotation = snapAngle(k.rotation + rotation))
+                    })
+                }
+            }
+            is Selection.StickerSel -> {
+                val local = localTime(sel)
+                updateSticker(sel.id, record = false) { t ->
+                    if (t.keyframes.isEmpty() || local == null) {
+                        t.copy(x = (t.x + dx).coerceIn(0f, 1f), y = (t.y + dy).coerceIn(0f, 1f), scale = (t.scale * zoom).coerceIn(0.2f, 8f), rotation = snapAngle(t.rotation + rotation))
+                    } else t.copy(keyframes = t.keyframes.upsert(local, Transform(t.x, t.y, t.scale, t.rotation, 1f)) { k ->
+                        k.copy(x = (k.x + dx).coerceIn(0f, 1f), y = (k.y + dy).coerceIn(0f, 1f), scale = (k.scale * zoom).coerceIn(0.2f, 8f), rotation = snapAngle(k.rotation + rotation))
+                    })
+                }
+            }
+            else -> Unit
+        }
+    }
+
+    /** Sets the opacity of the selected text/sticker (keyframe alpha when animated). */
+    fun setOpacity(value: Float, record: Boolean) {
+        when (val sel = _selection.value) {
+            is Selection.TextSel -> updateText(sel.id, record) { it.copy(opacity = value) }
+            is Selection.StickerSel -> updateSticker(sel.id, record) { it.copy(opacity = value) }
+            else -> Unit
+        }
+    }
+
+    fun resetClipTransform(id: String) = updateClip(id) { it.copy(transform = Keyframe(0, 0f, 0f), keyframes = emptyList()) }
+
+    fun setCanvas(f: (CanvasStyle) -> CanvasStyle, record: Boolean = true) = edit(record) { it.copy(canvas = f(it.canvas)) }
+
+    fun toggleMuteClips() {
+        edit { it.copy(muteClips = !it.muteClips) }
+        toast(if (_project.value?.muteClips == true) "Son des clips coupé." else "Son des clips rétabli.")
+    }
+
+    /** Inserts a 3 s still of the current frame at the playhead ("Figer"). */
+    fun freezeFrame() {
+        val p = _project.value ?: return
+        val (idx, local) = p.clipAt(position) ?: return
+        val c = p.clips[idx]
+        if (c.isImage) return toast("Figer s'applique aux vidéos.")
+        runTask("Figer l'image", cancellable = false) {
+            val bmp = withContext(Dispatchers.IO) {
+                val r = android.media.MediaMetadataRetriever()
+                try {
+                    r.setDataSource(ctx, Uri.parse(c.uri))
+                    r.getFrameAtTime(c.sourceTimeAt(local) * 1000, android.media.MediaMetadataRetriever.OPTION_CLOSEST)
+                } finally { runCatching { r.release() } }
+            } ?: error("Image indisponible à cet endroit.")
+            val scaled = MediaProbe.scaleDown(bmp, 1920)
+            val out = repo.newMediaFile("freeze", "jpg")
+            out.outputStream().use { scaled.compress(android.graphics.Bitmap.CompressFormat.JPEG, 92, it) }
+            val still = c.copy(
+                id = newId(), uri = Uri.fromFile(out).toString(), kind = com.tahiedit.app.model.MediaKind.IMAGE,
+                sourceDurationMs = 0, trimStartMs = 0, trimEndMs = 3000, speed = 1f, width = scaled.width, height = scaled.height,
+                hasAudio = false, crop = c.crop, rotation = c.rotation, flipH = c.flipH, flipV = c.flipV,
+                transitionOut = Transition(), animation = ClipAnimation.NONE, cleanAudioPath = null, keyframes = emptyList(),
+                chromaKey = c.chromaKey.copy(enabled = false),
+            )
+            withContext(Dispatchers.Main) {
+                edit { pr ->
+                    val list = pr.clips.toMutableList()
+                    val cut = c.sourceTimeAt(local)
+                    if (local > 100 && local < c.durationMs - 100) {
+                        list[idx] = c.copy(trimEndMs = cut, transitionOut = Transition())
+                        list.add(idx + 1, still)
+                        list.add(idx + 2, c.copy(id = newId(), trimStartMs = cut, animation = ClipAnimation.NONE))
+                    } else list.add(if (local <= 100) idx else idx + 1, still)
+                    pr.copy(clips = list)
+                }
+                _selection.value = Selection.ClipSel(still.id)
+                toast("Image figée insérée (3 s). Réglez sa durée dans « Durée ».")
+            }
+        }
+    }
+
+    /** Moves the sound of a video clip to its own audio track (the clip becomes silent). */
+    fun extractAudio(clipId: String) {
+        val p = _project.value ?: return
+        val i = p.clips.indexOfFirst { it.id == clipId }
+        val c = p.clips.getOrNull(i) ?: return
+        if (c.isImage || !c.hasAudio) return toast("Ce clip n'a pas de son.")
+        if (c.speed != 1f) return toast("Remettez la vitesse à 1x pour extraire l'audio.")
+        val start = p.clipStarts()[i]
+        runTask("Extraction de l'audio") {
+            val out = repo.newMediaFile("audio", "wav")
+            com.tahiedit.app.media.AudioDecoder.extractToWav(ctx, Uri.parse(c.cleanAudioPath?.let { Uri.fromFile(File(it)).toString() } ?: c.uri), out, { cancelRequested }) { progress(it) }
+            if (cancelRequested) { out.delete(); return@runTask }
+            val dur = MediaProbe.audioDurationMs(ctx, Uri.fromFile(out))
+            withContext(Dispatchers.Main) {
+                val pr = _project.value ?: return@withContext
+                val a = AudioClip(
+                    uri = Uri.fromFile(out).toString(), name = "Audio · " + c.name.ifBlank { "clip" }, kind = AudioKind.VOICE,
+                    lane = freeLane(pr, start, c.durationMs), startMs = start, sourceDurationMs = dur,
+                    trimStartMs = c.trimStartMs.coerceAtMost(dur), trimEndMs = c.trimEndMs.coerceAtMost(dur), volume = c.volume,
+                )
+                edit { it.copy(clips = it.clips.map { x -> if (x.id == clipId) x.copy(volume = 0f) else x }, audio = it.audio + a) }
+                _selection.value = Selection.AudioSel(a.id)
+                toast("Audio extrait sur une piste séparée.")
+            }
+        }
+    }
+
+    /** "Extraire le son" from any video of the phone. */
+    fun addAudioFromVideo(uri: Uri) {
+        runTask("Extraction du son") {
+            MediaProbe.persistAccess(ctx, uri)
+            val out = repo.newMediaFile("audio", "wav")
+            com.tahiedit.app.media.AudioDecoder.extractToWav(ctx, uri, out, { cancelRequested }) { progress(it) }
+            if (cancelRequested) { out.delete(); return@runTask }
+            val name = "Son · " + MediaProbe.displayName(ctx, uri)
+            withContext(Dispatchers.Main) { addAudio(Uri.fromFile(out), AudioKind.MUSIC, name) }
+        }
+    }
+
+    /** Absolute time range for a text / sticker / audio block (used by snapping drags). */
+    fun setRange(sel: Selection, startMs: Long, endMs: Long) {
+        when (sel) {
+            is Selection.TextSel -> updateText(sel.id, false) { it.copy(startMs = startMs, endMs = endMs) }
+            is Selection.StickerSel -> updateSticker(sel.id, false) { it.copy(startMs = startMs, endMs = endMs) }
+            is Selection.AudioSel -> updateAudio(sel.id, false) { a ->
+                // Moving start keeps the content in place: adjust the trim.
+                val shift = startMs - a.startMs
+                val len = endMs - startMs
+                if (len == a.durationMs) a.copy(startMs = startMs)
+                else if (endMs == a.endMs) a.copy(startMs = startMs, trimStartMs = (a.trimStartMs + shift).coerceIn(0, a.trimEndMs - 100))
+                else a.copy(trimEndMs = (a.trimStartMs + len).coerceIn(a.trimStartMs + 100, a.sourceDurationMs))
+            }
+            else -> Unit
+        }
+    }
+
+    /** Snap targets: playhead, clip cuts, other blocks' edges, beats. */
+    fun snapPoints(exclude: String): List<Long> {
+        val p = _project.value ?: return emptyList()
+        val out = ArrayList<Long>()
+        out.add(position); out.add(0); out.add(p.durationMs)
+        out.addAll(p.clipStarts())
+        p.texts.filter { it.id != exclude }.forEach { out.add(it.startMs); out.add(it.endMs) }
+        p.stickers.filter { it.id != exclude }.forEach { out.add(it.startMs); out.add(it.endMs) }
+        p.audio.filter { it.id != exclude }.forEach { out.add(it.startMs); out.add(it.endMs) }
+        out.addAll(p.timelineBeats())
+        return out
+    }
+
+    companion object {
+        const val KF_TOLERANCE = 80L
+        fun snapAngle(a: Float): Float {
+            val n = ((a % 360) + 360) % 360
+            for (target in floatArrayOf(0f, 90f, 180f, 270f, 360f)) if (kotlin.math.abs(n - target) < 3f) return target % 360
+            return n
+        }
     }
 
     // ---------------------------------------------------------------- export

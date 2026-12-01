@@ -121,7 +121,7 @@ object OverlayRenderer {
         val padH = (textSize * 0.45f).roundToInt()
         val padV = (textSize * 0.25f).roundToInt()
         val stroke = t.strokeWidth * textSize * 0.12f
-        val extra = (stroke + if (t.shadow) textSize * 0.08f else 0f).roundToInt() + 2
+        val extra = (stroke + if (t.glow) textSize * 0.4f else if (t.shadow) textSize * 0.08f else 0f).roundToInt() + 2
         // Size from the full text so the typewriter effect does not move the box.
         val w = layoutWidth + 2 * (padH + extra)
         val h = full.height + 2 * (padV + extra)
@@ -142,7 +142,12 @@ object OverlayRenderer {
             StaticLayout.Builder.obtain(shown, 0, shown.length, strokePaint, layoutWidth)
                 .setAlignment(align).setIncludePad(false).build().draw(c)
         }
-        if (t.shadow) paint.setShadowLayer(textSize * 0.08f, 0f, textSize * 0.04f, 0x99000000.toInt())
+        if (t.glow) {
+            // Neon: draw a soft halo of the text colour under the text.
+            val glowPaint = TextPaint(paint).apply { setShadowLayer(textSize * 0.35f, 0f, 0f, argb(t.color)) }
+            StaticLayout.Builder.obtain(shown, 0, shown.length, glowPaint, layoutWidth)
+                .setAlignment(align).setIncludePad(false).build().let { it.draw(c); it.draw(c) }
+        } else if (t.shadow) paint.setShadowLayer(textSize * 0.08f, 0f, textSize * 0.04f, 0x99000000.toInt())
         layout.draw(c)
         return bmp
     }

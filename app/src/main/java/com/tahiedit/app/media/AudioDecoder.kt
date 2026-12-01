@@ -121,6 +121,67 @@ object AudioDecoder {
         return outRate
     }
 
+    /**
+     * Copies the audio track of [uri] to a 16-bit WAV keeping its channels and sample rate
+     * (used to extract the sound of a video).
+     */
+    fun extractToWav(context: Context, uri: Uri, out: File, isCancelled: () -> Boolean = { false }, onProgress: (Float) -> Unit = {}) {
+        val extractor = MediaExtractor()
+        extractor.setDataSource(context, uri, null)
+        val track = (0 until extractor.trackCount).firstOrNull {
+            extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true
+        } ?: run { extractor.release(); throw NoAudioException() }
+        val format = extractor.getTrackFormat(track)
+        extractor.selectTrack(track)
+        val durationUs = if (format.containsKey(MediaFormat.KEY_DURATION)) format.getLong(MediaFormat.KEY_DURATION) else 0L
+        val codec = MediaCodec.createDecoderByType(format.getString(MediaFormat.KEY_MIME)!!)
+        codec.configure(format, null, null, 0)
+        codec.start()
+        var rate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+        var channels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceIn(1, 2)
+        var srcChannels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+        var writer: WavWriter? = null
+        val info = MediaCodec.BufferInfo()
+        var inputDone = false
+        try {
+            while (!isCancelled()) {
+                if (!inputDone) {
+                    val i = codec.dequeueInputBuffer(10_000)
+                    if (i >= 0) {
+                        val n = extractor.readSampleData(codec.getInputBuffer(i)!!, 0)
+                        if (n < 0) { codec.queueInputBuffer(i, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM); inputDone = true }
+                        else { codec.queueInputBuffer(i, 0, n, extractor.sampleTime, 0); extractor.advance() }
+                    }
+                }
+                val o = codec.dequeueOutputBuffer(info, 10_000)
+                if (o == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                    rate = codec.outputFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+                    srcChannels = codec.outputFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+                    channels = srcChannels.coerceIn(1, 2)
+                } else if (o >= 0) {
+                    if (info.size > 0) {
+                        if (writer == null) writer = WavWriter(out, channels)
+                        val b = codec.getOutputBuffer(o)!!
+                        b.position(info.offset); b.limit(info.offset + info.size)
+                        val sh = b.order(ByteOrder.nativeOrder()).asShortBuffer()
+                        val frames = sh.remaining() / srcChannels
+                        val samples = ShortArray(frames * channels)
+                        for (f in 0 until frames) for (c in 0 until channels) samples[f * channels + c] = sh.get(f * srcChannels + c)
+                        writer.write(samples, samples.size)
+                        if (durationUs > 0) onProgress((info.presentationTimeUs.toFloat() / durationUs).coerceIn(0f, 1f))
+                    }
+                    codec.releaseOutputBuffer(o, false)
+                    if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) break
+                }
+            }
+        } finally {
+            runCatching { codec.stop() }
+            runCatching { codec.release() }
+            extractor.release()
+            (writer ?: WavWriter(out, channels)).close(rate)
+        }
+    }
+
     /** Decodes to a mono 16-bit WAV file. Returns the sample rate. */
     fun decodeToWav(
         context: Context, uri: Uri, out: File, targetRate: Int = 0,

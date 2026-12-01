@@ -37,6 +37,7 @@ class TimelineFx(project: Project) {
         val start: Long,
         val end: Long,
         val anim: ClipAnimation,
+        val clip: com.tahiedit.app.model.Clip,
     )
 
     private class Boundary(val at: Long, val type: TransitionType, val half: Long)
@@ -53,7 +54,7 @@ class TimelineFx(project: Project) {
         var t = 0L
         project.clips.forEachIndexed { i, c ->
             val d = c.durationMs
-            s.add(Span(t, t + d, c.animation))
+            s.add(Span(t, t + d, c.animation, c))
             val next = project.clips.getOrNull(i + 1)
             if (next != null && c.transitionOut.type != TransitionType.NONE) {
                 val maxDur = (min(d, next.durationMs) * 0.8).toLong()
@@ -67,7 +68,7 @@ class TimelineFx(project: Project) {
     }
 
     val hasAnyEffect: Boolean
-        get() = boundaries.isNotEmpty() || spans.any { it.anim != ClipAnimation.NONE } ||
+        get() = boundaries.isNotEmpty() || spans.any { it.anim != ClipAnimation.NONE || it.clip.keyframes.isNotEmpty() || it.clip.transform != com.tahiedit.app.model.Keyframe(0, 0f, 0f) } ||
             (beats.isNotEmpty() && (beatPulse || beatFlash))
 
     fun at(timeMs: Long): FrameFx {
@@ -105,6 +106,15 @@ class TimelineFx(project: Project) {
                 ClipAnimation.PULSE -> scale *= 1f + 0.035f * (0.5f - 0.5f * kotlin.math.cos(2 * PI * u / 700.0).toFloat())
                 ClipAnimation.NONE -> Unit
             }
+        }
+
+        // User position / zoom / rotation, possibly animated with keyframes.
+        if (span != null) {
+            val k = span.clip.transformAt(timeMs - span.start)
+            scale *= k.scale
+            tx += k.x
+            ty += k.y
+            rot += k.rotation
         }
 
         // Transitions around clip boundaries.
