@@ -55,6 +55,7 @@ fun AccountScreen(themeMode: ThemeMode, onTheme: (ThemeMode) -> Unit, onBack: ()
     var info by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
 
+    androidx.compose.material3.Surface(color = MaterialTheme.colorScheme.background) {
     Column(
         Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding()
             .verticalScroll(rememberScrollState()),
@@ -132,4 +133,5 @@ fun AccountScreen(themeMode: ThemeMode, onTheme: (ThemeMode) -> Unit, onBack: ()
             )
         }
     }
+}
 }

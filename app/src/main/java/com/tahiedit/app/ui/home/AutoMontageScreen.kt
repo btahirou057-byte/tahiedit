@@ -74,6 +74,7 @@ fun AutoMontageScreen(vm: HomeViewModel, onBack: () -> Unit, onOpenProject: (Str
         if (uri != null) { musicUri = uri; loop = null }
     }
 
+    androidx.compose.material3.Surface(color = MaterialTheme.colorScheme.background) {
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding().verticalScroll(rememberScrollState())) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Retour") }
@@ -149,6 +150,7 @@ fun AutoMontageScreen(vm: HomeViewModel, onBack: () -> Unit, onOpenProject: (Str
             vm.autoMontage(media.toList(), style, target, aspect, musicUri, loop, title, onOpenProject)
         }
         Spacer(Modifier.height(32.dp))
+    }
     }
     busy?.let { BusyDialog(it.title, it.progress, it.detail, onCancel = { vm.cancelBusy() }) }
 }

@@ -293,7 +293,8 @@ private fun VideoTrack(
                         .background(colors.track)
                         .pointerInput(clip.id) {
                             detectTapGestures(onTap = {
-                                vm.select(if (selected) Selection.None else Selection.ClipSel(clip.id))
+                                val me = Selection.ClipSel(clip.id)
+                                vm.select(if (vm.selection.value == me) Selection.None else me)
                             })
                         }
                         .pointerInput(clip.id) {
@@ -447,7 +448,7 @@ private fun OverlayBlock(
             .zIndex(if (selected) 2f else 1f)
             .clip(RoundedCornerShape(6.dp))
             .background(color.copy(alpha = if (selected) 1f else 0.8f))
-            .pointerInput(sel) { detectTapGestures(onTap = { vm.select(if (selected) Selection.None else sel) }) }
+            .pointerInput(sel) { detectTapGestures(onTap = { vm.select(if (vm.selection.value == sel) Selection.None else sel) }) }
             .pointerInput(sel, selected) {
                 if (!selected) return@pointerInput
                 detectHorizontalDragGestures(

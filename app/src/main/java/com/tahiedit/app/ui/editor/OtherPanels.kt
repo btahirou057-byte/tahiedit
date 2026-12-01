@@ -110,8 +110,12 @@ fun TextPanel(vm: EditorViewModel, t: TextOverlay, startTab: Int = 0) {
         when (tab) {
             0 -> {
                 var value by remember(t.id) { mutableStateOf(t.text) }
+                var recorded by remember(t.id) { mutableStateOf(false) }
                 OutlinedTextField(
-                    value, { v -> value = v; vm.updateText(t.id, false) { it.copy(text = v) } },
+                    value, { v ->
+                        if (!recorded) { vm.checkpoint(); recorded = true }
+                        value = v; vm.updateText(t.id, false) { it.copy(text = v) }
+                    },
                     Modifier.fillMaxWidth().padding(horizontal = 16.dp), minLines = 2, maxLines = 4,
                     label = { Text(if (t.isSubtitle) "Sous-titre" else "Texte") },
                 )

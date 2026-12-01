@@ -145,7 +145,7 @@ fun EditorScreen(projectId: String, onBack: () -> Unit) {
     }
 
     val p = project
-    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
+    androidx.compose.material3.Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) { Box(Modifier.fillMaxSize()) {
         if (p == null) {
             Text("Chargement…", Modifier.align(Alignment.Center))
         } else Column(Modifier.fillMaxSize().systemBarsPadding()) {
@@ -197,7 +197,7 @@ fun EditorScreen(projectId: String, onBack: () -> Unit) {
             }
         }
         SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(bottom = 80.dp))
-    }
+    } }
 
     task?.let { t -> BusyDialog(t.title, t.progress, t.detail, onCancel = if (t.progress != null) ({ vm.cancelTask() }) else null) }
 
