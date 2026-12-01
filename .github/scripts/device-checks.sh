@@ -71,6 +71,10 @@ tap_text "IA"; shot 11_ai_panel 3
 tap_text "Valider"; sleep 1
 tap_text "Audio"; shot 12_audio 2
 tap_text "Valider"; sleep 1
+tap_text "Arrière-plan"; sleep 1; tap_text "Flou"; shot 12b_canvas_blur 5
+tap_text "Valider"; sleep 1
+tap_text "Plein écran"; shot 12c_fullscreen 2
+tap_text "Quitter le plein écran"; sleep 1
 # Select the clip on the timeline (its label shows the clip duration, e.g. 0:09.0).
 tap_text 're:\d+:\d\d\.\d'; shot 13_clip_selected 2
 tap_text "Filtres"; shot 14_filters 4
@@ -81,6 +85,7 @@ tap_text "Valider"; sleep 1
 tap_text "Vitesse"; shot 17_speed 2
 tap_text "2.0x"; shot 18_speed_2x 4
 tap_text "Valider"; sleep 1
+tap_text "Image clé"; shot 19a_keyframe 2
 tap_text "Diviser"; shot 19_split 3
 tap_text "Fermer"; sleep 1
 tap_text "Exporter"; shot 20_export_sheet 3

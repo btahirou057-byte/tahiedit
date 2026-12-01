@@ -33,6 +33,7 @@ import com.tahiedit.app.model.ClipAnimation
 import com.tahiedit.app.model.CropRect
 import com.tahiedit.app.model.ExportSettings
 import com.tahiedit.app.model.FitMode
+import com.tahiedit.app.model.Keyframe
 import com.tahiedit.app.model.Project
 import com.tahiedit.app.model.SmartFx
 import com.tahiedit.app.model.StickerOverlay
@@ -253,6 +254,36 @@ class EngineTest {
         assertTrue(repo.summaries.value.any { it.id == p.id })
         repo.delete(p.id)
         assertNull(repo.load(p.id))
+    }
+
+    @Test
+    fun h_keyframesCanvasNeonAndAudioExtraction() {
+        val src = File(ctx.filesDir, "test/base.mp4")
+        if (!src.exists()) a_exportPhotosWithTransitionsTextsStickersAndMusic()
+        // Landscape photo in a 9:16 project with a blurred canvas, animated by keyframes.
+        val photo = clipOf(image("Canevas", Color.rgb(250, 120, 0), Color.BLUE), 3000).copy(
+            keyframes = listOf(Keyframe(0, 0f, 0f, 1f), Keyframe(2500, 0.1f, -0.05f, 1.4f, 15f)),
+        )
+        val video = clipOf(Uri.fromFile(src)).let { it.copy(trimEndMs = minOf(3000, it.sourceDurationMs), transform = Keyframe(0, 0f, 0.05f, 0.8f)) }
+        val wav = File(ctx.filesDir, "test/extract.wav")
+        com.tahiedit.app.media.AudioDecoder.extractToWav(ctx, Uri.fromFile(src), wav)
+        val wavDur = MediaProbe.audioDurationMs(ctx, Uri.fromFile(wav))
+        assertTrue("extracted $wavDur", wavDur > 5000)
+        val peaks = runBlocking { com.tahiedit.app.media.Waveforms.peaks(ctx, Uri.fromFile(wav).toString()) }
+        assertNotNull(peaks); assertTrue(peaks!!.size > 100)
+        val p = Project(
+            name = "h", aspect = AspectRatio.R9_16, clips = listOf(photo, video),
+            canvas = com.tahiedit.app.model.CanvasStyle(com.tahiedit.app.model.CanvasType.BLUR),
+            muteClips = true,
+            texts = listOf(TextOverlay(text = "Néon", startMs = 0, endMs = 5000, glow = true, color = 0xFFFF4FD8, opacity = 0.8f,
+                keyframes = listOf(Keyframe(0, 0.3f, 0.3f), Keyframe(4000, 0.7f, 0.7f, 2f, 30f, 0.5f)))),
+            audio = listOf(AudioClip(uri = Uri.fromFile(wav).toString(), name = "x", sourceDurationMs = wavDur, startMs = 500)),
+            export = ExportSettings(480, 30),
+        )
+        val done = export(p)
+        assertTrue(abs(durationOf(done.file) - p.durationMs) < 600)
+        val c = CompositionFactory.build(ctx, p.copy(canvas = com.tahiedit.app.model.CanvasStyle(com.tahiedit.app.model.CanvasType.COLOR)), CompositionFactory.Options(480, 854, 30, false))
+        assertNotNull(c)
     }
 
     companion object {
