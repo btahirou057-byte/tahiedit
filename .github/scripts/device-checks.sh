@@ -71,12 +71,15 @@ tap_text "IA"; shot 11_ai_panel 3
 tap_text "Valider"; sleep 1
 tap_text "Audio"; shot 12_audio 2
 tap_text "Valider"; sleep 1
-tap_text "Arrière-plan"; sleep 1; tap_text "Flou"; shot 12b_canvas_blur 5
+adb shell input swipe 900 2217 100 2217 300; sleep 1
+tap_text "Format"; sleep 1; tap_text "16:9"; sleep 1; tap_text "Valider"; sleep 1
+tap_text "Arrière-plan"; sleep 1; tap_text "Flou"; shot 12b_canvas_blur 6
 tap_text "Valider"; sleep 1
 tap_text "Plein écran"; shot 12c_fullscreen 2
 tap_text "Quitter le plein écran"; sleep 1
 # Select the clip on the timeline (its label shows the clip duration, e.g. 0:09.0).
-tap_text 're:\d+:\d\d\.\d'; shot 13_clip_selected 2
+# Select the first clip: it starts at the playhead (screen centre), on the video track.
+adb shell input tap 800 1940; shot 13_clip_selected 2
 tap_text "Filtres"; shot 14_filters 4
 tap_text "Cinéma"; shot 15_filter_cinema 4
 tap_text "Valider"; sleep 1
